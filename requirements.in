@@ -1,0 +1,15 @@
+# Direct dependencies (ranges). The image installs requirements.lock (pinned + hashed).
+# Regenerate the lock: pip-compile --generate-hashes --strip-extras -o requirements.lock requirements.in
+mcp>=1.30,<2
+httpx>=0.28.1,<1
+python-dotenv>=1.2,<2
+uvicorn>=0.54,<1
+starlette>=1.3.1
+# security floors for transitive dependencies (pip-audit, 2026-11-26)
+python-multipart>=0.0.31
+anyio>=4.14.2
+pyjwt>=2.15
+cryptography>=50
+idna>=3.15
+certifi>=2026.10.18
+pydantic-settings>=2.14.2

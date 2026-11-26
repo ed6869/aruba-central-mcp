@@ -1,0 +1,28 @@
+# Secrets / local environment
+.env
+*.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Certificates / keys (never commit)
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Backups / scratch (never versioned nor shipped)
+*.bak*
+tools.bak*/
+._*
+clearpass_test/
+*.xlsx
+openapi/
+
+# Docker secrets (compose)
+secrets/
+!.env.example

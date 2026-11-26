@@ -1,0 +1,31 @@
+# Aruba Central MCP - monitoring (one customer = one compose project).
+# 1. cp .env.example .env && chmod 600 .env   then fill it in
+# 2. docker compose up -d
+# 3. curl http://127.0.0.1:8001/healthz
+services:
+  aruba-central-mcp:
+    image: ${MCP_IMAGE:-ghcr.io/ed6869/aruba-central-mcp-monitoring}:${MCP_VERSION:-1.0.0}
+    container_name: ${COMPOSE_PROJECT_NAME:-aruba-central-mcp}
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8001
+    ports:
+      # Published on localhost only: put a TLS reverse proxy in front
+      # (see README). Change to "8001:8001" only on a trusted network.
+      - "${MCP_BIND:-127.0.0.1}:${MCP_PUBLISHED_PORT:-8001}:8001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"

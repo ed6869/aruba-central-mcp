@@ -1,0 +1,19 @@
+{
+  "inputs": [
+    {
+      "id": "aruba-mcp-token",
+      "type": "promptString",
+      "description": "Aruba Central MCP bearer token (MCP_AUTH_TOKEN)",
+      "password": true
+    }
+  ],
+  "servers": {
+    "aruba-central-monitoring": {
+      "type": "http",
+      "url": "http://localhost:8001/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:aruba-mcp-token}"
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+# Only what the image needs is copied explicitly by the Dockerfile; this file
+# keeps everything else (and every secret) out of the build context.
+*
+!Dockerfile
+!requirements.lock
+!auth.py
+!settings.py
+!mcp_app.py
+!version.py
+!server_monitoring.py
+!tools/
+tools/**/__pycache__
+tools/**/*.bak*
