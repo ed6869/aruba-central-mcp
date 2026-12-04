@@ -19,6 +19,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from settings import Settings
+from tools.utils import UNKNOWN_FIELDS
 from version import __version__
 
 logger = logging.getLogger("aruba_mcp.server")
@@ -60,13 +61,35 @@ def _error_text(result: str) -> str:
     return text
 
 
+def _report_unknown_fields(result, collector):
+    """Add unknown_fields / available_fields to a JSON object answer when the
+    'fields' parameter named fields that do not exist."""
+    unknown = list(dict.fromkeys(collector["unknown"]))
+    if not unknown or not isinstance(result, str):
+        return result
+    try:
+        data = json.loads(result)
+    except ValueError:
+        return result
+    if not isinstance(data, dict) or "unknown_fields" in data:
+        return result
+    data["unknown_fields"] = unknown
+    data["available_fields"] = sorted(collector["available"])
+    return json.dumps(data, ensure_ascii=False, default=str)
+
+
 def _wrap(original):
     @functools.wraps(original)
     async def wrapped(*args, **kwargs):
-        result = await original(*args, **kwargs)
+        collector = {"unknown": [], "available": set()}
+        token = UNKNOWN_FIELDS.set(collector)
+        try:
+            result = await original(*args, **kwargs)
+        finally:
+            UNKNOWN_FIELDS.reset(token)
         if isinstance(result, str) and result.lstrip().startswith("Error"):
             raise ToolError(_error_text(result))
-        return result
+        return _report_unknown_fields(result, collector)
 
     wrapped._hardened = True
     return wrapped

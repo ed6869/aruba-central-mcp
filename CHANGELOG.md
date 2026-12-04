@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 - 2026-12-04
+### Fixed
+- `fields` parameter (all 44 tools that have it): the same defect as `get_events` in 1.0.1 existed everywhere. A name that did not match exactly was dropped silently, so asking for `timestamp` lost `created_at` / `connected_at` / `last_seen_at`... Field names are now matched case / underscore insensitively, `timestamp` / `time` / `date` select the record's time fields, and unknown names are returned as `unknown_fields` with the list of `available_fields`.
+
 ## 1.0.1 - 2026-12-04
 Field feedback fixes.
 

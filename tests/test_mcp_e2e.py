@@ -166,6 +166,25 @@ class TestProtocol(MonitoringServerCase):
         self.assertEqual(json.loads(text_of(good)), {"ok": True})
 
 
+class TestFieldsReporting(MonitoringServerCase):
+    async def test_unknown_fields_reported_by_any_tool(self):
+        class AlertsAuth(FakeAuth):
+            async def _answer(self, method, path, params=None, payload=None):
+                return {"items": [{"name": "Port down", "createdAt": "t1", "status": "Active"}],
+                        "total": 1, "count": 1}
+        mcp = server_monitoring.create_server(SETTINGS, AlertsAuth())
+        async with create_connected_server_and_client_session(mcp) as client:
+            await client.initialize()
+            res = await client.call_tool("get_alerts", {"fields": "timestamp,name,bogus"})
+        data = json.loads(text_of(res))
+        self.assertFalse(res.isError)
+        self.assertEqual(data["unknown_fields"], ["bogus"])
+        item = data["alerts"][0]
+        self.assertIn("created_at", item)
+        self.assertIn("name", item)
+        self.assertNotIn("status", item)
+
+
 class TestEveryToolRobustness(MonitoringServerCase):
     MODES = ("empty", "partial", "malformed", "e400", "e401", "e403", "e404", "e429", "e500", "network")
     ERROR_MODES = {"e400", "e401", "e403", "e404", "e429", "e500", "network"}

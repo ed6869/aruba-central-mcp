@@ -1,5 +1,6 @@
 # tools/utils.py
 
+import contextvars
 import re
 import urllib.parse
 import json
@@ -664,24 +665,60 @@ def path_seg(value) -> str:
     return urllib.parse.quote(str(value).strip(), safe="")
 
 
+# Per-tool-call collector of field names that select_fields could not
+# resolve; mcp_app reports them to the client instead of dropping them
+# silently.
+UNKNOWN_FIELDS = contextvars.ContextVar("unknown_fields", default=None)
+
+# Generic names a user (or an LLM) uses for "the time of this record".
+_TIME_ALIASES = {"timestamp", "time", "date", "datetime", "when", "ts"}
+_TIME_KEY_RE = re.compile(r"(_at|At|_on|timestamp|Timestamp|_time|Time)$")
+
+
+def _norm_field(name):
+    return str(name).lower().replace("_", "").replace("-", "")
+
+
 def select_fields(items, fields):
     """Restrict each dict in `items` to the comma-separated `fields` (if given).
-    Empty `fields` returns items unchanged. If NONE of the requested fields exist
-    in an item (e.g. the tool nests its records one level deeper, like stack
-    members), that item is returned unchanged so data is never silently dropped.
+    Matching is case / underscore insensitive (timeAt == time_at) and generic
+    time names ('timestamp', 'time', 'date'...) select the record's
+    timestamp fields (created_at, timeAt, last_seen_at...). Names matching no
+    field of any item are reported through UNKNOWN_FIELDS. Empty `fields`
+    returns items unchanged. If NONE of the requested fields exist in an item
+    (e.g. the tool nests its records one level deeper, like stack members),
+    that item is returned unchanged so data is never silently dropped.
     Non-dict items pass through untouched."""
     if not fields or not str(fields).strip():
         return items
     keep = [f.strip() for f in str(fields).split(",") if f.strip()]
     if not keep:
         return items
-    out = []
+    out, matched, seen_keys = [], set(), set()
     for it in items:
         if not isinstance(it, dict):
             out.append(it)
             continue
-        picked = {k: it[k] for k in keep if k in it}
+        seen_keys.update(it)
+        by_norm = {_norm_field(k): k for k in it}
+        picked = {}
+        for f in keep:
+            real = by_norm.get(_norm_field(f))
+            if real is not None:
+                picked[real] = it[real]
+                matched.add(f)
+            elif f.lower() in _TIME_ALIASES:
+                for k in it:
+                    if _TIME_KEY_RE.search(k):
+                        picked[k] = it[k]
+                        matched.add(f)
         out.append(picked if picked else it)
+    collector = UNKNOWN_FIELDS.get()
+    if collector is not None and seen_keys:
+        for f in keep:
+            if f not in matched:
+                collector["unknown"].append(f)
+        collector["available"].update(seen_keys)
     return out
 
 

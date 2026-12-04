@@ -139,6 +139,20 @@ class TestSelectFields(unittest.TestCase):
     def test_non_dict_passthrough(self):
         self.assertEqual(select_fields(["a", 1], "x"), ["a", 1])
 
+    def test_select_fields_time_alias_case_and_unknown_report(self):
+        from tools.utils import UNKNOWN_FIELDS
+        items = [{"name": "a", "created_at": "t1", "updated_at": "t2", "lastSeenAt": "t3", "status": "x"}]
+        collector = {"unknown": [], "available": set()}
+        tok = UNKNOWN_FIELDS.set(collector)
+        try:
+            out = select_fields(items, "timestamp,NAME,bogus")
+        finally:
+            UNKNOWN_FIELDS.reset(tok)
+        self.assertEqual(out, [{"name": "a", "created_at": "t1", "updated_at": "t2", "lastSeenAt": "t3"}])
+        self.assertEqual(collector["unknown"], ["bogus"])
+        self.assertIn("status", collector["available"])
+        self.assertEqual(select_fields([{"timeAt": 1, "x": 2}], "time_at"), [{"timeAt": 1}])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
