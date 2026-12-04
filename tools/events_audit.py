@@ -102,6 +102,7 @@ def register(mcp: FastMCP, auth: CentralAuth):
           association, auth, DHCP...), which are usually the bulk of the
           volume. Use it for infrastructure questions such as "what happened
           on site X last night" (e.g. hours=12, exclude_clients=true).
+          Ignored when source_type is given explicitly.
         - limit: max events (default 100, max 1000). Newest first.
         - fields: comma-separated fields to keep, among timeAt, eventName,
           eventId, category, severity, sourceType, sourceName, serialNumber,
@@ -121,7 +122,9 @@ def register(mcp: FastMCP, auth: CentralAuth):
             base = {"context-type": ctype, "context-identifier": cid, "site-id": site_id,
                     "start-at": iso_ms(start), "end-at": iso_ms(end)}
             excluded = []
-            if exclude_clients and not source_type.strip():
+            # An explicit source_type always wins over exclude_clients.
+            drop_clients = exclude_clients and not source_type.strip()
+            if drop_clients:
                 # The filter API has no 'not': list the non-client source types
                 # present in the window and ask for those only (server-side).
                 facets = await auth.get(f"{TS}/event-filters", params=base)
@@ -145,7 +148,7 @@ def register(mcp: FastMCP, auth: CentralAuth):
             n = clamp_limit(limit, default=100, maximum=1000)
             events, _, nxt = await collect_cursor(auth, f"{TS}/events", params, "events",
                                                   n, page_size=min(n, 1000))
-            if exclude_clients:
+            if drop_clients:
                 events = [e for e in events if not _is_client_source(e.get("sourceType"))]
             keep, unknown = _event_fields(fields)
             cols = keep or _EVENT_FIELDS

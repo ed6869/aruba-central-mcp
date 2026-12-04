@@ -167,6 +167,13 @@ async def run(b):
     if c.get("wclient"):
         await b.call("get_events", {"context": c["wclient"], "hours": 72}, "client MAC events")
     await b.call("get_events", {"context": site, "event_id": "55", "hours": 72}, "DHCP timeouts")
+    night = await b.call("get_events", {"context": site, "hours": 12, "exclude_clients": True,
+                                        "fields": "timestamp,eventName,sourceName,description"},
+                         "last night, infra only")
+    if isinstance(night, dict):
+        bad = [e for e in night.get("events", []) if "timeAt" not in e]
+        if bad:
+            b.rows.append(("FAIL", "get_events", "timestamp alias -> timeAt missing", 0, str(bad[:1])))
     await b.call("get_audit_logs", {"hours": 24, "limit": 20}, "who changed what (24h)")
     await b.call("get_audit_logs", {"hours": 168, "search": "config", "limit": 10}, "config changes 7d")
     # --- access points / wifi
@@ -271,7 +278,11 @@ async def run(b):
         await b.call("get_cluster_vlan_mismatch", {"cluster_name": cl})
         await b.call("get_cluster_capacity_trends", {"cluster_name": cl})
     # --- config / compliance / licences
-    await b.call("get_firmware_details", {"only_upgrade_recommended": True, "fields": "device_name,device_type,firmware_version,recommended_version,classification"}, "devices to upgrade")
+    fw = await b.call("get_firmware_details", {"only_upgrade_recommended": True, "fields": "device_name,device_type,firmware_version,recommended_version,version_status"}, "devices to upgrade")
+    if isinstance(fw, dict):
+        wrong = [d for d in fw.get("devices", []) if d.get("version_status") != "upgrade_available"]
+        if wrong:
+            b.rows.append(("FAIL", "get_firmware_details", "upgrade list contains non-outdated device", 0, str(wrong[:1])))
     await b.call("get_firmware_details", {"device_type": "SWITCH", "site": site}, "switch firmware on site")
     await b.call("get_insights", {}, "Central AI insights")
     await b.call("get_subscription_expiring_summary", {}, "licences expiring 12m")

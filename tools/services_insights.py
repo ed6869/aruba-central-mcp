@@ -34,10 +34,14 @@ def version_key(version):
 
 def version_status(installed, recommended):
     """'upgrade_available' / 'up_to_date' / 'ahead_of_recommended' /
-    'unknown' from the real versions (not from Central's classification)."""
+    'no_recommendation' (Central gives no target version) / 'unknown' (no
+    installed version reported) from the real versions, not from Central's
+    classification."""
     a, b = version_key(installed), version_key(recommended)
-    if a is None or b is None:
+    if a is None:
         return "unknown"
+    if b is None:
+        return "no_recommendation"
     if a < b:
         return "upgrade_available"
     return "up_to_date" if a == b else "ahead_of_recommended"
@@ -75,7 +79,8 @@ def register(mcp: FastMCP, auth: CentralAuth):
         """
         FIRMWARE compliance of devices: running version, recommended version,
         the computed version_status (installed vs recommended version:
-        upgrade_available / up_to_date / ahead_of_recommended / unknown),
+        upgrade_available / up_to_date / ahead_of_recommended /
+        no_recommendation / unknown = no version reported),
         Central's own classification (informative only: it does not always
         match the real versions) and the last upgrade status. Answers "which
         devices are not on the recommended firmware / have a failed upgrade".

@@ -159,6 +159,13 @@ class TestEventsFeedback(unittest.TestCase):
         self.assertEqual([e["eventName"] for e in out["events"]], ["LLDP"])
         self.assertEqual(out["excluded_source_types"], ["Wireless Client", "Wired Client"])
 
+    def test_explicit_source_type_wins_over_exclude_clients(self):
+        auth = self._auth()
+        out = json.loads(asyncio.run(_tool(events_audit, auth, "get_events")(
+            "SGABCD0001", exclude_clients=True, source_type="Wireless Client")))
+        self.assertEqual(auth.calls[-1][1]["filter"], "sourceType eq 'Wireless Client'")
+        self.assertEqual(out["returned"], 2)
+
 
 class TestFirmwareVersions(unittest.TestCase):
     def test_version_key_and_status(self):
@@ -169,6 +176,8 @@ class TestFirmwareVersions(unittest.TestCase):
         self.assertEqual(vs("WC.16.11.0021", "WC.16.10.0025"), "ahead_of_recommended")
         self.assertEqual(vs("10.10.0.0", "10.9.2.1"), "ahead_of_recommended")
         self.assertEqual(vs("", "10.8.1.1"), "unknown")
+        self.assertEqual(vs("WC.16.11.0030", None), "no_recommendation")
+        self.assertEqual(vs("FL.10.19.0001AX", "10.19.0001"), "up_to_date")
         self.assertEqual(vs("10.8", "10.8.0.0"), "up_to_date")
 
     def test_filter_uses_real_versions_not_classification(self):
@@ -189,6 +198,9 @@ class TestFirmwareVersions(unittest.TestCase):
         out = json.loads(asyncio.run(_tool(services_insights, auth, "get_firmware_details")()))
         self.assertEqual(out["summary"]["by_version_status"],
                          {"upgrade_available": 1, "up_to_date": 1, "unknown": 1})
+        items[2]["firmwareVersion"] = "10.8.1.2_97223"
+        out = json.loads(asyncio.run(_tool(services_insights, auth, "get_firmware_details")()))
+        self.assertEqual(out["summary"]["by_version_status"]["no_recommendation"], 1)
         self.assertEqual(out["summary"]["classification_mismatches"], 2)
 
 

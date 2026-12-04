@@ -4,7 +4,7 @@
 Field feedback fixes.
 
 ### Fixed
-- `get_firmware_details`: `only_upgrade_recommended` now compares the installed version with the recommended version instead of trusting Central's classification (which can disagree with the real versions). New `version_status` field (`upgrade_available` / `up_to_date` / `ahead_of_recommended` / `unknown`), `classification_mismatches` count in the summary; Central's label is kept as `central_classification`.
+- `get_firmware_details`: `only_upgrade_recommended` now compares the installed version with the recommended version instead of trusting Central's classification (which can disagree with the real versions). New `version_status` field (`upgrade_available` / `up_to_date` / `ahead_of_recommended` / `no_recommendation` / `unknown`), `classification_mismatches` count in the summary; Central's label is kept as `central_classification`.
 - `get_events`: the `fields` filter silently dropped the timestamp when an unexpected name was used (`timestamp` instead of `timeAt`). Common aliases are now accepted, `timeAt` is always returned, and unknown field names are reported.
 
 ### Added
