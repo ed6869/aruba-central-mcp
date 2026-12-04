@@ -1,4 +1,5 @@
 import collections
+import re
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
@@ -14,7 +15,32 @@ NOTIF = "/network-notifications/v1"
 CFG = "/network-config/v1alpha1"
 SCOPE = "/network-config/v1"
 
-_FW_UP_TO_DATE = {"Firmware up to date", "No recommendation"}
+_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+
+
+def version_key(version):
+    """Comparable key of a firmware string, whatever its vendor prefix /
+    build suffix: 'FL.10.13.1040' / '10.13.1040' -> (10, 13, 1040),
+    '10.8.0.0_94533' -> (10, 8, 0, 0), 'WC.16.10.0025' -> (16, 10, 25).
+    None when no dotted number is found."""
+    m = _VERSION_RE.search(str(version or ""))
+    if not m:
+        return None
+    key = [int(x) for x in m.group(0).split(".")]
+    while len(key) > 1 and key[-1] == 0:
+        key.pop()  # 10.8.0.0 == 10.8
+    return tuple(key)
+
+
+def version_status(installed, recommended):
+    """'upgrade_available' / 'up_to_date' / 'ahead_of_recommended' /
+    'unknown' from the real versions (not from Central's classification)."""
+    a, b = version_key(installed), version_key(recommended)
+    if a is None or b is None:
+        return "unknown"
+    if a < b:
+        return "upgrade_available"
+    return "up_to_date" if a == b else "ahead_of_recommended"
 
 
 def _eq_in(field, raw):
@@ -48,18 +74,19 @@ def register(mcp: FastMCP, auth: CentralAuth):
     ) -> str:
         """
         FIRMWARE compliance of devices: running version, recommended version,
-        Central's firmware classification (e.g. 'Minimizing firmware security
-        vulnerabilities', 'Firmware with bug fixes available', 'Firmware up to
-        date') and the last upgrade status. Answers "which devices are not on
-        the recommended firmware / have a failed upgrade".
+        the computed version_status (installed vs recommended version:
+        upgrade_available / up_to_date / ahead_of_recommended / unknown),
+        Central's own classification (informative only: it does not always
+        match the real versions) and the last upgrade status. Answers "which
+        devices are not on the recommended firmware / have a failed upgrade".
         Optional:
         - device_type: ACCESS_POINT, SWITCH, GATEWAY (comma list allowed).
         - site: site name or id.
         - device: device name or serial (single device).
         - classification / upgrade_status: exact API values (comma lists),
           e.g. upgrade_status 'DEVICE_UPGRADE_STATE_FAILED'.
-        - only_upgrade_recommended: keep only devices whose classification is
-          not 'up to date' / 'no recommendation'.
+        - only_upgrade_recommended: keep only devices whose installed version
+          is OLDER than the recommended version (real version comparison).
         - limit (default 1000), fields.
         Returns a summary (per type / classification / upgrade status) + list.
         """
@@ -97,23 +124,35 @@ def register(mcp: FastMCP, auth: CentralAuth):
             rows = []
             for i in items:
                 cls = i.get("firmwareClassification")
-                if only_upgrade_recommended and (not cls or cls in _FW_UP_TO_DATE):
+                installed = i.get("firmwareVersion") or None
+                recommended = i.get("recommendedVersion") or None
+                status = version_status(installed, recommended)
+                if only_upgrade_recommended and status != "upgrade_available":
                     continue
                 rows.append({
                     "device_name": i.get("deviceName") or None,
                     "serial": i.get("serialNumber"),
                     "device_type": i.get("deviceType"),
                     "site": i.get("siteName"),
-                    "firmware_version": i.get("firmwareVersion") or None,
-                    "recommended_version": i.get("recommendedVersion"),
-                    "classification": cls,
+                    "firmware_version": installed,
+                    "recommended_version": recommended,
+                    "version_status": status,
+                    "central_classification": cls,
                     "upgrade_status": i.get("upgradeStatus"),
                     "last_upgraded_at": i.get("lastUpgradedTimeAt"),
                 })
             rows = rows[:n]
             summary = {
                 "by_device_type": dict(collections.Counter(r["device_type"] for r in rows)),
-                "by_classification": dict(collections.Counter(r["classification"] or "unknown" for r in rows)),
+                "by_version_status": dict(collections.Counter(r["version_status"] for r in rows)),
+                "by_central_classification": dict(collections.Counter(
+                    r["central_classification"] or "unknown" for r in rows)),
+                "classification_mismatches": sum(
+                    1 for r in rows
+                    if (r["version_status"] == "upgrade_available"
+                        and r["central_classification"] in ("Firmware up to date", "No recommendation"))
+                    or (r["version_status"] == "up_to_date"
+                        and r["central_classification"] not in (None, "Firmware up to date", "No recommendation"))),
                 "by_upgrade_status": dict(collections.Counter(r["upgrade_status"] or "none" for r in rows)),
                 "by_version": dict(collections.Counter(
                     f"{r['device_type']} {r['firmware_version']}" for r in rows if r["firmware_version"]).most_common(20)),

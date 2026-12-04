@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1 - 2026-12-04
+Field feedback fixes.
+
+### Fixed
+- `get_firmware_details`: `only_upgrade_recommended` now compares the installed version with the recommended version instead of trusting Central's classification (which can disagree with the real versions). New `version_status` field (`upgrade_available` / `up_to_date` / `ahead_of_recommended` / `unknown`), `classification_mismatches` count in the summary; Central's label is kept as `central_classification`.
+- `get_events`: the `fields` filter silently dropped the timestamp when an unexpected name was used (`timestamp` instead of `timeAt`). Common aliases are now accepted, `timeAt` is always returned, and unknown field names are reported.
+
+### Added
+- `get_events(exclude_clients=true)`: drops the (very verbose) client events server-side, for infrastructure questions such as "what happened on site X last night".
+
 ## 1.0.0 - 2026-11-26
 First distributable release (monitoring profile, Docker).
 

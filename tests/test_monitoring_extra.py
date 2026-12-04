@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from mcp.server.fastmcp import FastMCP
 
-from tools import access_points_trends, api_catalog, events_audit, routing_monitoring
+from tools import access_points_trends, api_catalog, events_audit, routing_monitoring, services_insights
 from tools.mon_common import summarize_series, time_window
 
 NOW = dt.datetime(2026, 11, 26, 12, 0, 0, tzinfo=dt.timezone.utc)
@@ -126,6 +126,70 @@ class TestEvents(unittest.TestCase):
         asyncio.run(_tool(events_audit, auth, "get_events_summary")("AA-BB-CC-DD-EE-FF"))
         self.assertEqual(auth.calls[-1][1]["context-type"], "WIRED_CLIENT")
         self.assertEqual(auth.calls[-1][1]["context-identifier"], "aa:bb:cc:dd:ee:ff")
+
+
+class TestEventsFeedback(unittest.TestCase):
+    EVENTS = {"events": [
+        {"timeAt": "t1", "eventName": "Client DHCP Timeout", "sourceType": "Wireless Client", "description": "c"},
+        {"timeAt": "t2", "eventName": "LLDP", "sourceType": "Switch", "description": "s"}], "next": None}
+    FACETS = {"sourceTypes": [{"sourceType": "Wireless Client", "count": 600},
+                              {"sourceType": "Switch", "count": 40},
+                              {"sourceType": "Wired Client", "count": 2}]}
+
+    def _auth(self):
+        return _FakeAuth({"/network-troubleshooting/v1/event-filters": self.FACETS,
+                          "/network-troubleshooting/v1/events": self.EVENTS})
+
+    def test_timestamp_alias_keeps_time_and_reports_unknown(self):
+        auth = self._auth()
+        out = json.loads(asyncio.run(_tool(events_audit, auth, "get_events")(
+            "SGABCD0001", fields="timestamp,eventName,bogus")))
+        self.assertEqual(out["events"][0], {"timeAt": "t1", "eventName": "Client DHCP Timeout"})
+        self.assertEqual(out["unknown_fields"], ["bogus"])
+        out = json.loads(asyncio.run(_tool(events_audit, auth, "get_events")(
+            "SGABCD0001", fields="description")))
+        self.assertIn("timeAt", out["events"][0])
+
+    def test_exclude_clients_is_server_side(self):
+        auth = self._auth()
+        out = json.loads(asyncio.run(_tool(events_audit, auth, "get_events")(
+            "SGABCD0001", exclude_clients=True)))
+        params = auth.calls[-1][1]
+        self.assertEqual(params["filter"], "sourceType eq 'Switch'")
+        self.assertEqual([e["eventName"] for e in out["events"]], ["LLDP"])
+        self.assertEqual(out["excluded_source_types"], ["Wireless Client", "Wired Client"])
+
+
+class TestFirmwareVersions(unittest.TestCase):
+    def test_version_key_and_status(self):
+        vs = services_insights.version_status
+        self.assertEqual(services_insights.version_key("FL.10.13.1040"), (10, 13, 1040))
+        self.assertEqual(vs("FL.10.13.1040", "10.13.1040"), "up_to_date")
+        self.assertEqual(vs("10.8.0.0_94533", "10.8.1.1"), "upgrade_available")
+        self.assertEqual(vs("WC.16.11.0021", "WC.16.10.0025"), "ahead_of_recommended")
+        self.assertEqual(vs("10.10.0.0", "10.9.2.1"), "ahead_of_recommended")
+        self.assertEqual(vs("", "10.8.1.1"), "unknown")
+        self.assertEqual(vs("10.8", "10.8.0.0"), "up_to_date")
+
+    def test_filter_uses_real_versions_not_classification(self):
+        items = [
+            # Central says "up to date" but it is behind -> must be listed
+            {"serialNumber": "A", "deviceType": "SWITCH", "firmwareVersion": "FL.10.13.1000",
+             "recommendedVersion": "10.13.1040", "firmwareClassification": "Firmware up to date"},
+            # Central says "security fixes" but it is already on the recommended -> excluded
+            {"serialNumber": "B", "deviceType": "ACCESS_POINT", "firmwareVersion": "10.8.1.1_96846",
+             "recommendedVersion": "10.8.1.1", "firmwareClassification": "Minimizing firmware security vulnerabilities"},
+            {"serialNumber": "C", "deviceType": "GATEWAY", "firmwareVersion": "",
+             "recommendedVersion": None, "firmwareClassification": None}]
+        auth = _FakeAuth({"/network-services/v1/firmware-details": {"items": items, "total": 3}})
+        out = json.loads(asyncio.run(_tool(services_insights, auth, "get_firmware_details")(
+            only_upgrade_recommended=True)))
+        self.assertEqual([d["serial"] for d in out["devices"]], ["A"])
+        self.assertEqual(out["summary"]["classification_mismatches"], 1)
+        out = json.loads(asyncio.run(_tool(services_insights, auth, "get_firmware_details")()))
+        self.assertEqual(out["summary"]["by_version_status"],
+                         {"upgrade_available": 1, "up_to_date": 1, "unknown": 1})
+        self.assertEqual(out["summary"]["classification_mismatches"], 2)
 
 
 class TestAudit(unittest.TestCase):

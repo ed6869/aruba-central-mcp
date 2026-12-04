@@ -14,6 +14,46 @@ _EVENT_FIELDS = ("timeAt", "eventName", "eventId", "category", "severity",
                  "deviceMacAddress", "bssid", "stackId", "reason", "description")
 
 
+# Friendly / guessed names -> real event field names (the API uses timeAt,
+# so 'timestamp' used to be silently dropped by the fields filter).
+_EVENT_FIELD_ALIASES = {
+    "timestamp": "timeAt", "time": "timeAt", "date": "timeAt", "datetime": "timeAt",
+    "occurred_at": "timeAt", "time_at": "timeAt",
+    "name": "eventName", "event": "eventName", "event_name": "eventName",
+    "event_id": "eventId", "id": "eventId",
+    "source": "sourceName", "device": "sourceName", "device_name": "sourceName",
+    "source_name": "sourceName", "source_type": "sourceType", "type": "sourceType",
+    "serial": "serialNumber", "serial_number": "serialNumber",
+    "client": "clientMacAddress", "client_mac": "clientMacAddress", "mac": "clientMacAddress",
+    "device_mac": "deviceMacAddress", "message": "description", "details": "description",
+}
+
+
+def _event_fields(fields):
+    """Resolve a user 'fields' list to real event field names. Returns
+    (field_list_or_empty, unknown_names). timeAt is always kept: an event
+    without its timestamp is useless."""
+    asked = [f.strip() for f in str(fields or "").split(",") if f.strip()]
+    if not asked:
+        return [], []
+    by_lower = {k.lower(): k for k in _EVENT_FIELDS}
+    resolved, unknown = [], []
+    for f in asked:
+        real = by_lower.get(f.lower()) or _EVENT_FIELD_ALIASES.get(f.lower())
+        if real:
+            if real not in resolved:
+                resolved.append(real)
+        else:
+            unknown.append(f)
+    if "timeAt" not in resolved:
+        resolved.insert(0, "timeAt")
+    return resolved, unknown
+
+
+def _is_client_source(source_type):
+    return "client" in str(source_type or "").lower()
+
+
 def _in_or_eq(field, raw):
     vals = [v.strip() for v in str(raw or "").split(",") if v.strip()]
     if not vals:
@@ -36,6 +76,7 @@ def register(mcp: FastMCP, auth: CentralAuth):
         source_type: str = "",
         event_id: str = "",
         search: str = "",
+        exclude_clients: bool = False,
         limit: int = 100,
         fields: str = "",
     ) -> str:
@@ -57,8 +98,18 @@ def register(mcp: FastMCP, auth: CentralAuth):
         - source_type: comma list (e.g. 'Switch,Access Point,Client').
         - event_id: comma list of event ids (e.g. '55' = DHCP timeout).
         - search: name, serial, hostname, client or device MAC.
+        - exclude_clients: drop client events (Wi-Fi / wired client
+          association, auth, DHCP...), which are usually the bulk of the
+          volume. Use it for infrastructure questions such as "what happened
+          on site X last night" (e.g. hours=12, exclude_clients=true).
         - limit: max events (default 100, max 1000). Newest first.
-        - fields: comma-separated fields to keep.
+        - fields: comma-separated fields to keep, among timeAt, eventName,
+          eventId, category, severity, sourceType, sourceName, serialNumber,
+          clientMacAddress, deviceMacAddress, bssid, stackId, reason,
+          description (common aliases such as 'timestamp' are accepted;
+          timeAt is always returned).
+        Tip: call get_events_summary first to see which categories and
+        source types dominate, then filter here.
         """
         try:
             start, end, note = time_window(hours, start_at, end_at, 24, max_hours=720)
@@ -67,11 +118,26 @@ def register(mcp: FastMCP, auth: CentralAuth):
             ctype, cid, site_id, label, err = await resolve_event_context(auth, context, context_type)
             if err:
                 return f"Error: {err}"
+            base = {"context-type": ctype, "context-identifier": cid, "site-id": site_id,
+                    "start-at": iso_ms(start), "end-at": iso_ms(end)}
+            excluded = []
+            if exclude_clients and not source_type.strip():
+                # The filter API has no 'not': list the non-client source types
+                # present in the window and ask for those only (server-side).
+                facets = await auth.get(f"{TS}/event-filters", params=base)
+                types = [t.get("sourceType") for t in (facets.get("sourceTypes") or []) if t.get("sourceType")]
+                excluded = [t for t in types if _is_client_source(t)]
+                kept = [t for t in types if not _is_client_source(t)]
+                if not kept:
+                    return to_json({"context": label, "context_type": ctype, "site_id": site_id,
+                                    "start_at": iso_ms(start), "end_at": iso_ms(end), "returned": 0,
+                                    "excluded_source_types": excluded, "events": [],
+                                    "hint": "Only client events in this window."})
+                source_type = ",".join(kept)
             filters = [f for f in (_in_or_eq("category", category),
                                    _in_or_eq("sourceType", source_type),
                                    _in_or_eq("eventId", event_id)) if f]
-            params = {"context-type": ctype, "context-identifier": cid, "site-id": site_id,
-                      "start-at": iso_ms(start), "end-at": iso_ms(end), "sort": "timeAt desc"}
+            params = dict(base, sort="timeAt desc")
             if filters:
                 params["filter"] = " and ".join(filters)
             if search.strip():
@@ -79,12 +145,20 @@ def register(mcp: FastMCP, auth: CentralAuth):
             n = clamp_limit(limit, default=100, maximum=1000)
             events, _, nxt = await collect_cursor(auth, f"{TS}/events", params, "events",
                                                   n, page_size=min(n, 1000))
-            rows = [{k: e.get(k) for k in _EVENT_FIELDS if e.get(k) not in (None, "")}
-                    for e in events]
+            if exclude_clients:
+                events = [e for e in events if not _is_client_source(e.get("sourceType"))]
+            keep, unknown = _event_fields(fields)
+            cols = keep or _EVENT_FIELDS
+            rows = [{k: e.get(k) for k in cols if e.get(k) not in (None, "")} for e in events]
             out = {"context": label, "context_type": ctype, "site_id": site_id,
                    "start_at": iso_ms(start), "end_at": iso_ms(end),
                    "returned": len(rows), "more_available": bool(nxt),
-                   "events": select_fields(rows, fields)}
+                   "events": rows}
+            if excluded:
+                out["excluded_source_types"] = excluded
+            if unknown:
+                out["unknown_fields"] = unknown
+                out["available_fields"] = list(_EVENT_FIELDS)
             if note:
                 out["note"] = note
             if not rows:
